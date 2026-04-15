@@ -1,0 +1,18 @@
+# Coleta de dados
+yfinance==0.2.51
+
+# Banco de dados
+sqlalchemy==2.0.41
+
+# Variáveis de ambiente
+python-dotenv==1.1.0
+
+# Manipulação de dados
+pandas==2.2.3
+numpy==2.2.6
+
+# Agendamento
+schedule==1.2.2
+
+# Logs
+loguru==0.7.3
