@@ -1,187 +1,151 @@
+import sys
 import schedule
 import time
+from datetime import datetime
 from loguru import logger
 
 from config.settings import LOG_PATH
 from data.collector import StockCollector
+from strategies.swing_strategy import SwingStrategy, SignalType
+
+# Configura log
+logger.add(LOG_PATH, rotation="1 MB", retention="30 days")
 
 
-# ============================================
-# CONFIGURAÇÃO DE LOGS
-# ============================================
-logger.add(
-    LOG_PATH,
-    rotation="1 MB",
-    retention="30 days",
-    level="INFO",
-    format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
-)
-
-
-# ============================================
-# FUNÇÕES DO SISTEMA
-# ============================================
 def first_run():
-    """
-    Primeira execução: coleta todo o histórico.
-    Rode apenas 1 vez.
-    """
-    logger.info("🚀 PRIMEIRA EXECUÇÃO - Coletando histórico completo")
+    """Coleta histórica inicial."""
+    print("=" * 50)
+    print("📥 COLETA HISTÓRICA INICIAL")
+    print("=" * 50)
 
     collector = StockCollector()
-    results = collector.collect_all()
-
-    # Mostra resumo
-    print("\n" + "=" * 60)
-    print("📊 RESUMO DA COLETA INICIAL")
-    print("=" * 60)
-
-    for ticker, result in results.items():
-        status = result.get("status", "unknown")
-        if status == "success":
-            print(
-                f"  ✅ {ticker}: "
-                f"{result['new_records']} registros salvos"
-            )
-        else:
-            print(
-                f"  ❌ {ticker}: "
-                f"{result.get('message', 'Erro desconhecido')}"
-            )
-
-    # Mostra resumo do banco
-    summary = collector.get_database_summary()
-    if not summary.empty:
-        print("\n" + "=" * 60)
-        print("🗄️  RESUMO DO BANCO DE DADOS")
-        print("=" * 60)
-        print(summary.to_string(index=False))
-
-    print("\n✅ Coleta inicial finalizada!")
+    collector.collect_all()
+    collector.show_status()
 
 
 def daily_update():
-    """
-    Atualização diária: coleta apenas dados novos.
-    Configurada para rodar automaticamente.
-    """
-    logger.info("📡 ATUALIZAÇÃO DIÁRIA INICIADA")
+    """Atualização diária."""
+    print("=" * 50)
+    print(f"🔄 ATUALIZAÇÃO DIÁRIA - {datetime.now():%d/%m/%Y %H:%M}")
+    print("=" * 50)
 
     collector = StockCollector()
-    results = collector.update_all()
-
-    success = sum(
-        1 for r in results.values() if r.get("status") == "success"
-    )
-    errors = sum(
-        1 for r in results.values() if r.get("status") == "error"
-    )
-    total_new = sum(
-        r.get("new_records", 0) for r in results.values()
-    )
-
-    logger.info(
-        f"📊 Resumo: {success} OK | {errors} erros | "
-        f"{total_new} novos registros"
-    )
+    collector.update_all()
 
 
 def show_status():
-    """Mostra o status atual do banco de dados."""
+    """Status do banco."""
     collector = StockCollector()
+    collector.show_status()
 
-    print("\n" + "=" * 60)
-    print("📊 STATUS DO SISTEMA")
-    print("=" * 60)
 
-    summary = collector.get_database_summary()
-    if summary.empty:
-        print("  ⚠️  Banco de dados vazio! Rode: python main.py --init")
-    else:
-        print(summary.to_string(index=False))
+def run_scan():
+    """Scanner de oportunidades."""
+    collector = StockCollector()
+    strategy = SwingStrategy()
 
-    print("\n📈 ÚLTIMOS PREÇOS:")
-    print("-" * 60)
-    for ticker in collector.watchlist:
-        price = collector.get_latest_price(ticker)
-        if price:
-            print(
-                f"  {price['ticker']:10s} | "
-                f"{price['date']} | "
-                f"R$ {price['close']:.2f} | "
-                f"Vol: {price['volume']:>12,}"
-            )
+    all_prices = collector.get_all_prices(days=365)
+
+    if not all_prices:
+        print("❌ Sem dados. Rode: python main.py --init")
+        return
+
+    signals = strategy.scan_all(all_prices)
+
+    buys = [s for s in signals if s.signal == SignalType.BUY]
+    sells = [s for s in signals if s.signal == SignalType.SELL]
+
+    if buys:
+        print(f"\n🟢 SINAIS DE COMPRA ({len(buys)}):")
+        for signal in buys:
+            print(SwingStrategy.format_signal(signal))
+
+    if sells:
+        print(f"\n🔴 SINAIS DE VENDA ({len(sells)}):")
+        for signal in sells:
+            print(SwingStrategy.format_signal(signal))
+
+    if not buys and not sells:
+        print("\n⚪ Nenhum sinal de COMPRA ou VENDA hoje.")
+
+
+def send_telegram():
+    """Envia scan via Telegram."""
+    try:
+        from alerts.telegram_bot import TelegramAlert
+        alert = TelegramAlert()
+        alert.send_scan()
+        print("✅ Scan enviado via Telegram!")
+    except Exception as e:
+        print(f"❌ Erro: {e}")
+        print("   Verifique seu .env")
+
+
+def run_bot():
+    """Inicia bot interativo do Telegram."""
+    try:
+        from alerts.telegram_bot import TelegramBotInteractive
+        bot = TelegramBotInteractive()
+        bot.run()
+    except Exception as e:
+        print(f"❌ Erro: {e}")
+        print("   Verifique seu .env")
 
 
 def run_scheduler():
-    """
-    Roda o agendador automático.
-    Atualiza os dados todo dia às 18:30
-    (após o fechamento do mercado B3).
-    """
-    logger.info("⏰ Agendador iniciado")
-    print("⏰ Agendador automático ativo!")
-    print("   📅 Atualização diária às 18:30")
-    print("   Pressione Ctrl+C para parar\n")
+    """Agendador automático."""
+    print("=" * 50)
+    print("⏰ AGENDADOR AUTOMÁTICO")
+    print("=" * 50)
+    print("   18:30 - Atualização diária + Scan + Telegram")
+    print("   Ctrl+C para parar")
+    print("=" * 50)
 
-    # Agenda a atualização diária
-    schedule.every().monday.at("18:30").do(daily_update)
-    schedule.every().tuesday.at("18:30").do(daily_update)
-    schedule.every().wednesday.at("18:30").do(daily_update)
-    schedule.every().thursday.at("18:30").do(daily_update)
-    schedule.every().friday.at("18:30").do(daily_update)
+    def daily_job():
+        """Job diário completo."""
+        logger.info("Executando job diário...")
+        daily_update()
+        run_scan()
+        try:
+            send_telegram()
+        except Exception as e:
+            logger.error(f"Erro no Telegram: {e}")
 
-    # Loop principal
+    schedule.every().day.at("18:30").do(daily_job)
+
     while True:
         schedule.run_pending()
-        next_run = schedule.next_run()
-        if next_run:
-            print(
-                f"\r⏳ Próxima execução: {next_run:%d/%m/%Y %H:%M:%S}",
-                end="",
-                flush=True,
-            )
-        time.sleep(60)  # Verifica a cada 1 minuto
+        time.sleep(60)
 
 
-# ============================================
-# PONTO DE ENTRADA
-# ============================================
+def show_help():
+    """Mostra ajuda."""
+    print(__doc__)
+
+
+# ==================================================
+# MAIN
+# ==================================================
 if __name__ == "__main__":
-    import sys
+    commands = {
+        "--init": first_run,
+        "--update": daily_update,
+        "--status": show_status,
+        "--scan": run_scan,
+        "--telegram": send_telegram,
+        "--bot": run_bot,
+        "--scheduler": run_scheduler,
+        "--help": show_help,
+    }
 
-    print("=" * 60)
-    print("🏠 SWING TRADE BR - Sistema de Análise")
-    print("=" * 60)
+    if len(sys.argv) < 2:
+        show_help()
+        sys.exit(0)
 
-    if len(sys.argv) > 1:
-        command = sys.argv[1]
+    cmd = sys.argv[1].lower()
 
-        if command == "--init":
-            first_run()
-
-        elif command == "--update":
-            daily_update()
-
-        elif command == "--status":
-            show_status()
-
-        elif command == "--scheduler":
-            run_scheduler()
-
-        elif command == "--help":
-            print("""
-Comandos disponíveis:
-
-  python main.py --init        Primeira execução (coleta histórico)
-  python main.py --update      Atualização manual (dados novos)
-  python main.py --status      Mostra status do banco de dados
-  python main.py --scheduler   Inicia agendador automático
-  python main.py --help        Mostra esta ajuda
-            """)
-        else:
-            print(f"❌ Comando desconhecido: {command}")
-            print("   Use: python main.py --help")
-
+    if cmd in commands:
+        commands[cmd]()
     else:
-        print("Use: python main.py --help")
+        print(f"❌ Comando desconhecido: {cmd}")
+        show_help()

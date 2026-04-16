@@ -19,3 +19,6 @@ loguru==0.7.3
 
 # Análise Técnica
 ta==0.11.0
+
+# Telegram Bot
+python-telegram-bot==20.7

@@ -16,7 +16,6 @@ from config.settings import (
 class StockCollector:
     """Coleta dados de ações da B3 via Yahoo Direct + BRAPI backup."""
 
-    # Headers de navegador para não ser bloqueado
     HEADERS = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -32,20 +31,12 @@ class StockCollector:
         )
 
     # ==================================================
-    # FONTE 1: YAHOO FINANCE API (direta, sem yfinance)
+    # FONTE 1: YAHOO FINANCE API (direta)
     # ==================================================
-
     def _fetch_yahoo(
-        self,
-        ticker: str,
-        start_date: str,
-        end_date: str,
+        self, ticker: str, start_date: str, end_date: str
     ) -> pd.DataFrame:
-        """
-        Busca dados via Yahoo Finance API direta.
-        """
         try:
-            # Converte datas para timestamp Unix
             start_ts = int(
                 datetime.strptime(start_date, "%Y-%m-%d").timestamp()
             )
@@ -64,21 +55,14 @@ class StockCollector:
             }
 
             response = requests.get(
-                url,
-                params=params,
-                headers=self.HEADERS,
-                timeout=15,
+                url, params=params, headers=self.HEADERS, timeout=15
             )
 
             if response.status_code != 200:
-                logger.warning(
-                    f"{ticker} Yahoo: HTTP {response.status_code}"
-                )
+                logger.warning(f"{ticker} Yahoo: HTTP {response.status_code}")
                 return pd.DataFrame()
 
             data = response.json()
-
-            # Valida resposta
             chart = data.get("chart", {})
             result = chart.get("result")
 
@@ -105,20 +89,16 @@ class StockCollector:
                 "volume": quotes.get("volume"),
             })
 
-            # Limpa
             df["date"] = df["date"].dt.date
             df = df.dropna()
 
-            # Arredonda valores
             for col in ["open", "high", "low", "close"]:
                 df[col] = df[col].round(2)
 
             df["volume"] = df["volume"].astype(int)
             df["ticker"] = ticker
 
-            logger.info(
-                f"{ticker} Yahoo: ✅ {len(df)} registros"
-            )
+            logger.info(f"{ticker} Yahoo: ✅ {len(df)} registros")
             return df
 
         except Exception as e:
@@ -126,22 +106,12 @@ class StockCollector:
             return pd.DataFrame()
 
     # ==================================================
-    # FONTE 2: BRAPI (backup - API brasileira)
+    # FONTE 2: BRAPI (backup)
     # ==================================================
-    def _fetch_brapi(
-        self,
-        ticker: str,
-        days: int = 365,
-    ) -> pd.DataFrame:
-        """
-        Busca dados via BRAPI (API brasileira gratuita).
-        Usado como backup se Yahoo falhar.
-        """
+    def _fetch_brapi(self, ticker: str, days: int = 365) -> pd.DataFrame:
         try:
-            # Remove o .SA do ticker para a BRAPI
             clean_ticker = ticker.replace(".SA", "")
 
-            # Define range baseado nos dias
             if days <= 5:
                 range_str = "5d"
             elif days <= 30:
@@ -162,16 +132,10 @@ class StockCollector:
                 "fundamental": "false",
             }
 
-            response = requests.get(
-                url,
-                params=params,
-                timeout=15,
-            )
+            response = requests.get(url, params=params, timeout=15)
 
             if response.status_code != 200:
-                logger.warning(
-                    f"{ticker} BRAPI: HTTP {response.status_code}"
-                )
+                logger.warning(f"{ticker} BRAPI: HTTP {response.status_code}")
                 return pd.DataFrame()
 
             data = response.json()
@@ -188,34 +152,24 @@ class StockCollector:
                 return pd.DataFrame()
 
             df = pd.DataFrame(prices)
+            df["date"] = pd.to_datetime(df["date"], unit="s").dt.date
 
-            # Converte timestamp para date
-            df["date"] = pd.to_datetime(
-                df["date"], unit="s"
-            ).dt.date
-
-            # Garante colunas corretas
             required = ["date", "open", "high", "low", "close", "volume"]
             for col in required:
                 if col not in df.columns:
-                    logger.warning(
-                        f"{ticker} BRAPI: Coluna '{col}' faltando"
-                    )
+                    logger.warning(f"{ticker} BRAPI: Coluna '{col}' faltando")
                     return pd.DataFrame()
 
             df = df[required].copy()
             df = df.dropna()
 
-            # Arredonda
             for col in ["open", "high", "low", "close"]:
                 df[col] = df[col].round(2)
 
             df["volume"] = df["volume"].astype(int)
             df["ticker"] = ticker
 
-            logger.info(
-                f"{ticker} BRAPI: ✅ {len(df)} registros"
-            )
+            logger.info(f"{ticker} BRAPI: ✅ {len(df)} registros")
             return df
 
         except Exception as e:
@@ -223,18 +177,11 @@ class StockCollector:
             return pd.DataFrame()
 
     # ==================================================
-    # MÉTODO PRINCIPAL: tenta Yahoo, depois BRAPI
+    # MÉTODO PRINCIPAL
     # ==================================================
     def fetch_ticker(
-        self,
-        ticker: str,
-        start_date: str = None,
-        end_date: str = None,
+        self, ticker: str, start_date: str = None, end_date: str = None
     ) -> pd.DataFrame:
-        """
-        Busca dados de UMA ação.
-        Tenta Yahoo primeiro, BRAPI como fallback.
-        """
         if not start_date:
             start_date = (
                 datetime.now() - timedelta(days=HISTORICAL_PERIOD_DAYS)
@@ -243,28 +190,18 @@ class StockCollector:
         if not end_date:
             end_date = datetime.now().strftime("%Y-%m-%d")
 
-        logger.info(
-            f"Buscando {ticker}: {start_date} até {end_date}"
-        )
+        logger.info(f"Buscando {ticker}: {start_date} até {end_date}")
 
-        # Tenta Yahoo primeiro (sem limite de requisições)
         df = self._fetch_yahoo(ticker, start_date, end_date)
 
-        # Se falhou, tenta BRAPI como backup
         if df.empty:
-            logger.info(
-                f"{ticker}: Yahoo falhou, tentando BRAPI..."
-            )
-            # Calcula dias para a BRAPI
+            logger.info(f"{ticker}: Yahoo falhou, tentando BRAPI...")
             start_dt = datetime.strptime(start_date, "%Y-%m-%d")
             days = (datetime.now() - start_dt).days
             df = self._fetch_brapi(ticker, days=days)
 
-        # Se ambos falharam
         if df.empty:
-            logger.error(
-                f"{ticker}: ❌ Todas as fontes falharam!"
-            )
+            logger.error(f"{ticker}: ❌ Todas as fontes falharam!")
 
         return df
 
@@ -272,7 +209,6 @@ class StockCollector:
     # SALVAR NO BANCO
     # ==================================================
     def save_to_db(self, df: pd.DataFrame, ticker: str) -> int:
-        """Salva DataFrame no banco, evitando duplicatas."""
         if df.empty:
             return 0
 
@@ -308,20 +244,15 @@ class StockCollector:
             )
             session.add(log)
 
-        logger.info(
-            f"{ticker}: {new_records} novos registros salvos"
-        )
+        logger.info(f"{ticker}: {new_records} novos registros salvos")
         return new_records
 
     # ==================================================
-    # COLETA COMPLETA (TODAS AS AÇÕES)
+    # COLETA COMPLETA
     # ==================================================
     def collect_all(
-        self,
-        start_date: str = None,
-        end_date: str = None,
+        self, start_date: str = None, end_date: str = None
     ) -> dict:
-        """Coleta dados de TODAS as ações da watchlist."""
         logger.info("=" * 50)
         logger.info("INICIANDO COLETA COMPLETA")
         logger.info(f"Ações: {len(self.watchlist)}")
@@ -332,9 +263,7 @@ class StockCollector:
 
         for ticker in self.watchlist:
             try:
-                df = self.fetch_ticker(
-                    ticker, start_date, end_date
-                )
+                df = self.fetch_ticker(ticker, start_date, end_date)
                 new_records = self.save_to_db(df, ticker)
 
                 results[ticker] = {
@@ -371,9 +300,7 @@ class StockCollector:
     # ==================================================
     # ATUALIZAÇÃO INCREMENTAL
     # ==================================================
-
     def update_ticker(self, ticker: str) -> int:
-        """Busca apenas dados NOVOS desde a última coleta."""
         with db.get_session() as session:
             latest = (
                 session.query(StockPrice.date)
@@ -386,14 +313,10 @@ class StockCollector:
             start_date = (
                 latest[0] + timedelta(days=1)
             ).strftime("%Y-%m-%d")
-            logger.info(
-                f"{ticker}: Atualizando desde {start_date}"
-            )
+            logger.info(f"{ticker}: Atualizando desde {start_date}")
         else:
             start_date = (
-                datetime.now() - timedelta(
-                    days=HISTORICAL_PERIOD_DAYS
-                )
+                datetime.now() - timedelta(days=HISTORICAL_PERIOD_DAYS)
             ).strftime("%Y-%m-%d")
             logger.info(
                 f"{ticker}: Sem dados, coletando desde {start_date}"
@@ -403,7 +326,6 @@ class StockCollector:
         return self.save_to_db(df, ticker)
 
     def update_all(self) -> dict:
-        """Atualização incremental de TODAS as ações."""
         logger.info("=" * 50)
         logger.info("ATUALIZAÇÃO INCREMENTAL")
         logger.info("=" * 50)
@@ -433,15 +355,8 @@ class StockCollector:
     # ==================================================
     # CONSULTAS
     # ==================================================
-    def get_prices(
-        self,
-        ticker: str,
-        days: int = 90,
-    ) -> pd.DataFrame:
-        """Retorna os últimos N dias de preços."""
-        start_date = (
-            datetime.now() - timedelta(days=days)
-        ).date()
+    def get_prices(self, ticker: str, days: int = 90) -> pd.DataFrame:
+        start_date = (datetime.now() - timedelta(days=days)).date()
 
         with db.get_session() as session:
             records = (
@@ -478,7 +393,6 @@ class StockCollector:
         return df
 
     def get_all_prices(self, days: int = 90) -> dict:
-        """Retorna preços de TODAS as ações."""
         all_data = {}
         for ticker in self.watchlist:
             df = self.get_prices(ticker, days)
@@ -487,7 +401,6 @@ class StockCollector:
         return all_data
 
     def get_latest_price(self, ticker: str) -> dict:
-        """Retorna o último preço disponível."""
         with db.get_session() as session:
             record = (
                 session.query(StockPrice)
@@ -509,35 +422,75 @@ class StockCollector:
                 "volume": record.volume,
             }
 
-    def get_database_summary(self) -> pd.DataFrame:
-        """Resumo do banco de dados."""
+    def get_database_summary(self) -> dict:
         from sqlalchemy import func
 
-        with db.get_session() as session:
-            summary = (
-                session.query(
-                    StockPrice.ticker,
-                    func.count(StockPrice.id).label("total_records"),
-                    func.min(StockPrice.date).label("first_date"),
-                    func.max(StockPrice.date).label("last_date"),
-                    func.max(StockPrice.close).label("max_close"),
-                    func.min(StockPrice.close).label("min_close"),
-                )
-                .group_by(StockPrice.ticker)
-                .order_by(StockPrice.ticker)
-                .all()
+        try:
+            with db.get_session() as session:
+                tickers = session.query(
+                    StockPrice.ticker
+                ).distinct().all()
+                ticker_list = [t[0] for t in tickers]
+
+                total = session.query(
+                    func.count(StockPrice.id)
+                ).scalar()
+
+                details = []
+                for ticker in ticker_list:
+                    count = session.query(
+                        func.count(StockPrice.id)
+                    ).filter(
+                        StockPrice.ticker == ticker
+                    ).scalar()
+
+                    last = session.query(
+                        func.max(StockPrice.date)
+                    ).filter(
+                        StockPrice.ticker == ticker
+                    ).scalar()
+
+                    last_str = (
+                        last.strftime("%d/%m/%Y") if last else "N/A"
+                    )
+
+                    details.append({
+                        "ticker": ticker,
+                        "records": count,
+                        "last_date": last_str,
+                    })
+
+                return {
+                    "total_tickers": len(ticker_list),
+                    "total_records": total or 0,
+                    "tickers": details,
+                }
+
+        except Exception as e:
+            logger.error(f"Erro no summary: {e}")
+            return {
+                "total_tickers": 0,
+                "total_records": 0,
+                "tickers": [],
+            }
+
+    # ==================================================
+    # SHOW STATUS
+    # ==================================================
+    def show_status(self):
+        summary = self.get_database_summary()
+
+        print("\n📊 STATUS DO BANCO DE DADOS")
+        print("=" * 50)
+        print(f"   Ações: {summary['total_tickers']}")
+        print(f"   Registros: {summary['total_records']}")
+        print("-" * 50)
+
+        for item in summary["tickers"]:
+            print(
+                f"   {item['ticker']:12s} | "
+                f"{item['records']:4d} candles | "
+                f"Último: {item['last_date']}"
             )
 
-            data = [
-                {
-                    "ticker": s.ticker,
-                    "total_records": s.total_records,
-                    "first_date": s.first_date,
-                    "last_date": s.last_date,
-                    "max_close": s.max_close,
-                    "min_close": s.min_close,
-                }
-                for s in summary
-            ]
-
-        return pd.DataFrame(data)
+        print("=" * 50)
